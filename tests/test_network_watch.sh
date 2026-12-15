@@ -64,6 +64,9 @@ export PATH busybox WGKSU_SELF
 REFRESH_LOG="$refresh_log"
 export REFRESH_LOG
 
+[ "$(sh -c '. "$1"; tunnel_probe_target "$2"' sh "$test_functions" "$test_data/wg0.conf")" = "192.168.48.1" ] ||
+  fail "tunnel probe target was not extracted from AllowedIPs"
+
 sh -c '
   . "$1"
   schedule_network_refresh() {

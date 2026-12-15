@@ -1059,6 +1059,36 @@ network_change_marker_file() {
   echo "$wg_data/.network-change.$1"
 }
 
+tunnel_probe_target() {
+  awk '
+    /^\[Peer\]/ { peer=1; next }
+    /^\[/ { peer=0; next }
+    peer && /^[[:space:]]*AllowedIPs/ {
+      sub(/^[^=]*=[[:space:]]*/, "")
+      count = split($0, items, ",")
+      for (i = 1; i <= count; i++) {
+        target = items[i]
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", target)
+        if (target ~ /:/ || target == "0.0.0.0/0") continue
+        sub(/\/.*/, "", target)
+        if (target ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) {
+          print target
+          exit
+        }
+      }
+    }
+  ' "$1"
+}
+
+trigger_tunnel_handshake() {
+  iface="$1"
+  conf="$wg_data/$iface.conf"
+  target=""
+  [ -f "$conf" ] && target=$(tunnel_probe_target "$conf")
+  [ -n "$target" ] || target=1.1.1.1
+  ping -c 1 -W 1 -I "$iface" "$target" >/dev/null 2>&1 || true
+}
+
 schedule_network_refresh() {
   iface="$1"
   marker=$(network_change_marker_file "$iface")
@@ -1073,15 +1103,19 @@ schedule_network_refresh() {
   (
     repair_endpoint_routes "$iface"
     reresolve_dns "$iface"
+    trigger_tunnel_handshake "$iface"
     sleep 1
     repair_endpoint_routes "$iface"
     reresolve_dns "$iface"
+    trigger_tunnel_handshake "$iface"
     sleep 2
     repair_endpoint_routes "$iface"
     reresolve_dns "$iface"
+    trigger_tunnel_handshake "$iface"
     sleep 3
     repair_endpoint_routes "$iface"
     reresolve_dns "$iface"
+    trigger_tunnel_handshake "$iface"
     rm -f "$marker"
   ) &
   printf '%s\n' "$!" > "$marker"
