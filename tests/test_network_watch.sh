@@ -36,6 +36,7 @@ Address = 192.168.48.3/24
 PublicKey = MP1bhs1quNKLAe4+afDsX09egT9zNvBDmvBGmnga934=
 Endpoint = vpn.example.test:1180
 AllowedIPs = 192.168.48.1/32
+PersistentKeepalive = 25
 EOF
 
 cat > "$test_bin/ip" <<'EOF'
@@ -50,6 +51,13 @@ exit 0
 EOF
 chmod 755 "$test_bin/ip"
 
+wg_set_log="$test_tmp/wg-set.log"
+cat > "$test_data/wg" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$WG_TEST_SET_LOG"
+EOF
+chmod 755 "$test_data/wg"
+
 sed -e "s|^wg_data=.*|wg_data=\"$test_data\"|" \
     -e "s|^wg_module=.*|wg_module=\"$test_module\"|" \
     "$repo_dir/wgksu" > "$test_holder"
@@ -59,13 +67,21 @@ awk '$0 == "load_status_strings" { exit } { print }' "$test_holder" > "$test_fun
 PATH="$test_bin:$PATH"
 busybox="$test_busybox"
 WGKSU_SELF="$test_holder"
-export PATH busybox WGKSU_SELF
+WG_TEST_SET_LOG="$wg_set_log"
+export PATH busybox WGKSU_SELF WG_TEST_SET_LOG
 
 REFRESH_LOG="$refresh_log"
 export REFRESH_LOG
 
-[ "$(sh -c '. "$1"; tunnel_probe_target "$2"' sh "$test_functions" "$test_data/wg0.conf")" = "192.168.48.1" ] ||
-  fail "tunnel probe target was not extracted from AllowedIPs"
+sh -c '
+  . "$1"
+  update_tunnel_keepalives wg0 2
+  update_tunnel_keepalives wg0 restore
+' sh "$test_functions"
+grep -qF "set wg0 peer MP1bhs1quNKLAe4+afDsX09egT9zNvBDmvBGmnga934= persistent-keepalive 2" "$wg_set_log" ||
+  fail "temporary keepalive boost was not applied"
+grep -qF "set wg0 peer MP1bhs1quNKLAe4+afDsX09egT9zNvBDmvBGmnga934= persistent-keepalive 25" "$wg_set_log" ||
+  fail "configured keepalive was not restored"
 
 sh -c '
   . "$1"
@@ -88,6 +104,7 @@ fake_wgksu="$test_tmp/fake-wgksu"
 cat > "$fake_wgksu" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "$WGKSU_CALL_LOG"
+[ -n "$WGKSU_TEST_STOP_PARENT" ] && kill -TERM "$PPID" 2>/dev/null
 EOF
 chmod 755 "$fake_wgksu"
 cat > "$test_tmp/boot-test.sh" <<'EOF'
@@ -106,8 +123,8 @@ ip() {
 start_network_watcher wg0
 wait
 EOF
-IP_ATTEMPTS="$ip_attempts" WGKSU_CALL_LOG="$watch_calls"
-export IP_ATTEMPTS WGKSU_CALL_LOG
+IP_ATTEMPTS="$ip_attempts" WGKSU_CALL_LOG="$watch_calls" WGKSU_TEST_STOP_PARENT=1
+export IP_ATTEMPTS WGKSU_CALL_LOG WGKSU_TEST_STOP_PARENT
 sh "$test_tmp/boot-test.sh" "$boot_lib" "$fake_wgksu"
 grep -qx "watch-network wg0" "$watch_calls" ||
   fail "boot watcher did not start after wg0 appeared"

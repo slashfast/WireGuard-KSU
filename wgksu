@@ -1059,34 +1059,43 @@ network_change_marker_file() {
   echo "$wg_data/.network-change.$1"
 }
 
-tunnel_probe_target() {
+update_tunnel_keepalives() {
+  iface="$1"
+  mode="$2"
+  conf="$wg_data/$iface.conf"
+  [ -f "$conf" ] || return 0
   awk '
-    /^\[Peer\]/ { peer=1; next }
-    /^\[/ { peer=0; next }
-    peer && /^[[:space:]]*AllowedIPs/ {
-      sub(/^[^=]*=[[:space:]]*/, "")
-      count = split($0, items, ",")
-      for (i = 1; i <= count; i++) {
-        target = items[i]
-        gsub(/^[[:space:]]+|[[:space:]]+$/, "", target)
-        if (target ~ /:/ || target == "0.0.0.0/0") continue
-        sub(/\/.*/, "", target)
-        if (target ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) {
-          print target
-          exit
-        }
-      }
+    { gsub(/\r/, "") }
+    /^\[Peer\]/ {
+      if (peer && pk) print pk, (ka == "" ? 0 : ka)
+      peer=1; pk=""; ka=""; next
     }
-  ' "$1"
+    /^\[/ {
+      if (peer && pk) print pk, (ka == "" ? 0 : ka)
+      peer=0; pk=""; ka=""; next
+    }
+    peer && /^[[:space:]]*PublicKey/ {
+      sub(/^[^=]*=[[:space:]]*/, ""); gsub(/[[:space:]]+$/, "", $0); pk=$0
+    }
+    peer && /^[[:space:]]*PersistentKeepalive/ {
+      sub(/^[^=]*=[[:space:]]*/, ""); gsub(/[[:space:]]+$/, "", $0); ka=$0
+    }
+    END { if (peer && pk) print pk, (ka == "" ? 0 : ka) }
+  ' "$conf" | while read -r pubkey original; do
+    [ -n "$pubkey" ] || continue
+    if [ "$mode" = "restore" ]; then
+      value="$original"
+    else
+      value="$mode"
+    fi
+    $WG set "$iface" peer "$pubkey" persistent-keepalive "$value" 2>>"$log_file"
+  done
 }
 
-trigger_tunnel_handshake() {
+network_refresh_step() {
   iface="$1"
-  conf="$wg_data/$iface.conf"
-  target=""
-  [ -f "$conf" ] && target=$(tunnel_probe_target "$conf")
-  [ -n "$target" ] || target=1.1.1.1
-  ping -c 1 -W 1 -I "$iface" "$target" >/dev/null 2>&1 || true
+  repair_endpoint_routes "$iface"
+  reresolve_dns "$iface"
 }
 
 schedule_network_refresh() {
@@ -1101,21 +1110,15 @@ schedule_network_refresh() {
   fi
   : > "$marker" 2>/dev/null || return 0
   (
-    repair_endpoint_routes "$iface"
-    reresolve_dns "$iface"
-    trigger_tunnel_handshake "$iface"
-    sleep 1
-    repair_endpoint_routes "$iface"
-    reresolve_dns "$iface"
-    trigger_tunnel_handshake "$iface"
+    update_tunnel_keepalives "$iface" 2
+    network_refresh_step "$iface"
     sleep 2
-    repair_endpoint_routes "$iface"
-    reresolve_dns "$iface"
-    trigger_tunnel_handshake "$iface"
-    sleep 3
-    repair_endpoint_routes "$iface"
-    reresolve_dns "$iface"
-    trigger_tunnel_handshake "$iface"
+    network_refresh_step "$iface"
+    sleep 2
+    network_refresh_step "$iface"
+    sleep 2
+    network_refresh_step "$iface"
+    update_tunnel_keepalives "$iface" restore
     rm -f "$marker"
   ) &
   printf '%s\n' "$!" > "$marker"
@@ -1129,6 +1132,7 @@ network_watch() {
     iface=$(basename "$conf" .conf)
     [ -n "$filter" ] && [ "$filter" != "$iface" ] && continue
     iface_running "$iface" || continue
+    update_tunnel_keepalives "$iface" restore
     rm -f "$(network_change_marker_file "$iface")"
     watched=1
     (

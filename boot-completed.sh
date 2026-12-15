@@ -162,7 +162,10 @@ start_network_watcher() {
     while ! ip link show "$watcher_iface" >/dev/null 2>&1; do
       sleep 5
     done
-    "$WGKSU" watch-network "$watcher_iface" 2>/dev/null
+    while :; do
+      "$WGKSU" watch-network "$watcher_iface" 2>/dev/null
+      sleep 2
+    done
   ) &
 }
 
