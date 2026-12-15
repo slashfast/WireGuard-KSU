@@ -1185,8 +1185,68 @@ schedule_network_refresh() {
   start_dns_reresolve "$iface"
 }
 
+network_watch_lock_dir() {
+  echo "$wg_data/.network-watch.$1.lock"
+}
+
+network_watch_boot_id() {
+  cat /proc/sys/kernel/random/boot_id 2>/dev/null || true
+}
+
+release_network_watch_locks() {
+  for nw_lock_dir in $network_watch_locks; do
+    nw_owner_boot=""
+    nw_owner_pid=""
+    if [ -r "$nw_lock_dir/owner" ]; then
+      read -r nw_owner_boot nw_owner_pid < "$nw_lock_dir/owner" 2>/dev/null || true
+    fi
+    [ "$nw_owner_pid" = "$$" ] && rm -rf "$nw_lock_dir"
+  done
+  network_watch_locks=""
+}
+
+acquire_network_watch_lock() {
+  nw_iface="$1"
+  nw_lock_dir=$(network_watch_lock_dir "$nw_iface")
+  nw_boot_id=$(network_watch_boot_id)
+  nw_tries=0
+  while ! mkdir "$nw_lock_dir" 2>/dev/null; do
+    nw_owner_boot=""
+    nw_owner_pid=""
+    if [ -r "$nw_lock_dir/owner" ]; then
+      read -r nw_owner_boot nw_owner_pid < "$nw_lock_dir/owner" 2>/dev/null || true
+    fi
+    if [ -n "$nw_owner_boot" ] && [ -n "$nw_boot_id" ] && [ "$nw_owner_boot" != "$nw_boot_id" ]; then
+      rm -rf "$nw_lock_dir"
+      continue
+    fi
+    if [ -n "$nw_owner_pid" ]; then
+      kill -0 "$nw_owner_pid" 2>/dev/null && return 1
+      rm -rf "$nw_lock_dir"
+      continue
+    fi
+    nw_tries=$((nw_tries + 1))
+    if [ "$nw_tries" -ge 30 ]; then
+      rm -rf "$nw_lock_dir"
+      continue
+    fi
+    sleep 0.1
+  done
+  if ! printf '%s %s\n' "$nw_boot_id" "$$" > "$nw_lock_dir/owner" 2>/dev/null; then
+    rm -rf "$nw_lock_dir"
+    return 1
+  fi
+  network_watch_locks="$network_watch_locks $nw_lock_dir"
+  return 0
+}
+
 network_watch() {
   filter="$1"
+  network_watch_locks=""
+  trap 'release_network_watch_locks' 0
+  trap 'exit 129' 1
+  trap 'exit 130' 2
+  trap 'exit 143' 15
   watch_ready=0
   while [ "$watch_ready" = 0 ]; do
     watched=0
@@ -1195,6 +1255,8 @@ network_watch() {
       iface=$(basename "$conf" .conf)
       [ -n "$filter" ] && [ "$filter" != "$iface" ] && continue
       iface_running "$iface" || continue
+      watched=1
+      acquire_network_watch_lock "$iface" || continue
       for marker in "$(network_change_marker_file "$iface")" "$(dns_refresh_marker_file "$iface")" "$(keepalive_boost_marker_file "$iface")"; do
         if [ -f "$marker" ]; then
           old_pid=$(cat "$marker" 2>/dev/null)
@@ -1203,7 +1265,6 @@ network_watch() {
         rm -f "$marker"
       done
       update_tunnel_keepalives "$iface" restore
-      watched=1
       (
         ip monitor route rule 2>/dev/null | while IFS= read -r event; do
           case "$event" in

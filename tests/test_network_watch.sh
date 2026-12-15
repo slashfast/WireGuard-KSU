@@ -93,8 +93,50 @@ sh -c '
 
 grep -qx "wg0" "$refresh_log" ||
   fail "route monitor event did not trigger a network refresh"
+[ ! -d "$test_data/.network-watch.wg0.lock" ] ||
+  fail "network watcher lock was not released on exit"
 
 echo "network route watcher triggers refresh on route events"
+
+sh -c '
+  . "$1"
+  lock_dir="$wg_data/.network-watch.wg0.lock"
+  boot_id=$(network_watch_boot_id)
+  mkdir -p "$lock_dir"
+  printf "%s %s\n" "$boot_id" "$$" > "$lock_dir/owner"
+  if acquire_network_watch_lock wg0; then
+    echo "FAIL: acquired lock owned by a live watcher" >&2
+    exit 1
+  fi
+  rm -rf "$lock_dir"
+  if ! acquire_network_watch_lock wg0; then
+    echo "FAIL: could not acquire a free watcher lock" >&2
+    exit 1
+  fi
+  release_network_watch_locks
+  [ ! -d "$lock_dir" ] || {
+    echo "FAIL: watcher lock was not released" >&2
+    exit 1
+  }
+  mkdir -p "$lock_dir"
+  printf "%s %s\n" "$boot_id" 999999 > "$lock_dir/owner"
+  if ! acquire_network_watch_lock wg0; then
+    echo "FAIL: stale dead-pid watcher lock was not reclaimed" >&2
+    exit 1
+  fi
+  release_network_watch_locks
+  if [ -n "$boot_id" ]; then
+    mkdir -p "$lock_dir"
+    printf "%s %s\n" "previous-boot-id" "$$" > "$lock_dir/owner"
+    if ! acquire_network_watch_lock wg0; then
+      echo "FAIL: previous-boot watcher lock was not reclaimed" >&2
+      exit 1
+    fi
+    release_network_watch_locks
+  fi
+' sh "$test_functions"
+
+echo "network watcher lock prevents duplicates and reclaims stale locks"
 
 initrc="$repo_dir/initrc/wireguard-ksu.rc"
 [ -f "$initrc" ] || fail "missing initrc service definition"

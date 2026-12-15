@@ -156,14 +156,20 @@ boot_network_ready() {
   return 0
 }
 
+initrc_watcher_running() {
+  [ "$(getprop init.svc.wireguard_ksu_watch 2>/dev/null)" = "running" ]
+}
+
 ensure_network_watcher() {
   watcher_iface="$1"
   (
     sleep 5
-    [ -n "$(getprop init.svc.wireguard_ksu_watch 2>/dev/null)" ] && exit 0
+    initrc_watcher_running && exit 0
     while ! ip link show "$watcher_iface" >/dev/null 2>&1; do
       sleep 5
+      initrc_watcher_running && exit 0
     done
+    initrc_watcher_running && exit 0
     while :; do
       "$WGKSU" watch-network "$watcher_iface" 2>/dev/null
       sleep 2

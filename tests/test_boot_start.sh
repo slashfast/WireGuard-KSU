@@ -75,3 +75,28 @@ if grep -q "network not ready" "$log_file"; then
 fi
 
 echo "boot start retry test passed"
+
+test_bin="$test_tmp/bin"
+mkdir -p "$test_bin"
+cat > "$test_bin/getprop" <<'EOF'
+#!/bin/sh
+case "${1:-}" in
+  init.svc.wireguard_ksu_watch) printf '%s\n' "${TEST_INIT_SVC:-}" ;;
+esac
+EOF
+chmod 755 "$test_bin/getprop"
+PATH="$test_bin:$PATH"
+export PATH TEST_INIT_SVC
+
+TEST_INIT_SVC=running
+initrc_watcher_running ||
+  fail "running initrc watcher should suppress the fallback"
+TEST_INIT_SVC=stopped
+if initrc_watcher_running; then
+  fail "stopped initrc watcher must not suppress the fallback"
+fi
+TEST_INIT_SVC=""
+if initrc_watcher_running; then
+  fail "unregistered initrc watcher must not suppress the fallback"
+fi
+echo "fallback only defers to a running initrc watcher"
