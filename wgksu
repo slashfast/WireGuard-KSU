@@ -1059,6 +1059,36 @@ network_change_marker_file() {
   echo "$wg_data/.network-change.$1"
 }
 
+tunnel_probe_target() {
+  awk '
+    /^\[Peer\]/ { peer=1; next }
+    /^\[/ { peer=0; next }
+    peer && /^[[:space:]]*AllowedIPs/ {
+      sub(/^[^=]*=[[:space:]]*/, "")
+      count = split($0, items, ",")
+      for (i = 1; i <= count; i++) {
+        target = items[i]
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", target)
+        if (target ~ /:/ || target == "0.0.0.0/0") continue
+        sub(/\/.*/, "", target)
+        if (target ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) {
+          print target
+          exit
+        }
+      }
+    }
+  ' "$1"
+}
+
+trigger_tunnel_handshake() {
+  iface="$1"
+  conf="$wg_data/$iface.conf"
+  target=""
+  [ -f "$conf" ] && target=$(tunnel_probe_target "$conf")
+  [ -n "$target" ] || target=1.1.1.1
+  ping -c 1 -W 1 -I "$iface" "$target" >/dev/null 2>&1 || true
+}
+
 update_tunnel_keepalives() {
   iface="$1"
   mode="$2"
@@ -1092,9 +1122,46 @@ update_tunnel_keepalives() {
   done
 }
 
-network_refresh_step() {
+dns_refresh_marker_file() {
+  echo "$wg_data/.network-dns.$1"
+}
+
+keepalive_boost_marker_file() {
+  echo "$wg_data/.keepalive-boost.$1"
+}
+
+start_keepalive_boost() {
   iface="$1"
-  reresolve_dns "$iface"
+  marker=$(keepalive_boost_marker_file "$iface")
+  if [ -f "$marker" ]; then
+    old_pid=$(cat "$marker" 2>/dev/null)
+    [ -n "$old_pid" ] && kill -TERM "$old_pid" 2>/dev/null
+  fi
+  update_tunnel_keepalives "$iface" 2
+  (
+    sleep 10
+    update_tunnel_keepalives "$iface" restore
+    rm -f "$marker"
+  ) &
+  printf '%s\n' "$!" > "$marker"
+}
+
+start_dns_reresolve() {
+  iface="$1"
+  marker=$(dns_refresh_marker_file "$iface")
+  if [ -f "$marker" ]; then
+    old_pid=$(cat "$marker" 2>/dev/null)
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+      return 0
+    fi
+    rm -f "$marker"
+  fi
+  : > "$marker" 2>/dev/null || return 0
+  (
+    reresolve_dns "$iface"
+    rm -f "$marker"
+  ) &
+  printf '%s\n' "$!" > "$marker"
 }
 
 schedule_network_refresh() {
@@ -1109,18 +1176,13 @@ schedule_network_refresh() {
   fi
   : > "$marker" 2>/dev/null || return 0
   (
-    update_tunnel_keepalives "$iface" 2
-    network_refresh_step "$iface"
-    sleep 2
-    network_refresh_step "$iface"
-    sleep 2
-    network_refresh_step "$iface"
-    sleep 2
-    network_refresh_step "$iface"
-    update_tunnel_keepalives "$iface" restore
+    repair_endpoint_routes "$iface"
+    trigger_tunnel_handshake "$iface"
     rm -f "$marker"
   ) &
   printf '%s\n' "$!" > "$marker"
+  start_keepalive_boost "$iface"
+  start_dns_reresolve "$iface"
 }
 
 network_watch() {
@@ -1131,12 +1193,13 @@ network_watch() {
     iface=$(basename "$conf" .conf)
     [ -n "$filter" ] && [ "$filter" != "$iface" ] && continue
     iface_running "$iface" || continue
-    marker=$(network_change_marker_file "$iface")
-    if [ -f "$marker" ]; then
-      old_pid=$(cat "$marker" 2>/dev/null)
-      [ -n "$old_pid" ] && kill -TERM "$old_pid" 2>/dev/null
-    fi
-    rm -f "$marker"
+    for marker in "$(network_change_marker_file "$iface")" "$(dns_refresh_marker_file "$iface")" "$(keepalive_boost_marker_file "$iface")"; do
+      if [ -f "$marker" ]; then
+        old_pid=$(cat "$marker" 2>/dev/null)
+        [ -n "$old_pid" ] && kill -TERM "$old_pid" 2>/dev/null
+      fi
+      rm -f "$marker"
+    done
     update_tunnel_keepalives "$iface" restore
     watched=1
     (
