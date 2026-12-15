@@ -821,8 +821,8 @@ wg_up() {
     for cidr in $ips; do
       [ "$cidr" = "(none)" ] && continue
       case "$cidr" in
-        *:*) ip -6 route add "$cidr" dev "$iface" 2>/dev/null ;;
-        *)   ip -4 route add "$cidr" dev "$iface" 2>/dev/null ;;
+        *:*) ip -6 route replace "$cidr" dev "$iface" 2>/dev/null ;;
+        *)   ip -4 route replace "$cidr" dev "$iface" 2>/dev/null ;;
       esac
     done
   done
