@@ -1,0 +1,8 @@
+service wireguard_ksu_watch /data/adb/wireguard/wgksu watch-network
+    user root
+    group root
+    disabled
+    seclabel u:r:ksu:s0
+
+on property:sys.boot_completed=1
+    start wireguard_ksu_watch

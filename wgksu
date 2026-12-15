@@ -1187,32 +1187,37 @@ schedule_network_refresh() {
 
 network_watch() {
   filter="$1"
-  watched=0
-  for conf in "$wg_data"/*.conf; do
-    [ -f "$conf" ] || continue
-    iface=$(basename "$conf" .conf)
-    [ -n "$filter" ] && [ "$filter" != "$iface" ] && continue
-    iface_running "$iface" || continue
-    for marker in "$(network_change_marker_file "$iface")" "$(dns_refresh_marker_file "$iface")" "$(keepalive_boost_marker_file "$iface")"; do
-      if [ -f "$marker" ]; then
-        old_pid=$(cat "$marker" 2>/dev/null)
-        [ -n "$old_pid" ] && kill -TERM "$old_pid" 2>/dev/null
-      fi
-      rm -f "$marker"
-    done
-    update_tunnel_keepalives "$iface" restore
-    watched=1
-    (
-      ip monitor route rule 2>/dev/null | while IFS= read -r event; do
-        case "$event" in
-          *default*|*"lookup wlan"*|*"lookup rmnet"*|*"lookup eth"*|*"lookup ccmni"*|*"lookup usb"*|*"lookup rndis"*)
-            schedule_network_refresh "$iface"
-            ;;
-        esac
+  watch_ready=0
+  while [ "$watch_ready" = 0 ]; do
+    watched=0
+    for conf in "$wg_data"/*.conf; do
+      [ -f "$conf" ] || continue
+      iface=$(basename "$conf" .conf)
+      [ -n "$filter" ] && [ "$filter" != "$iface" ] && continue
+      iface_running "$iface" || continue
+      for marker in "$(network_change_marker_file "$iface")" "$(dns_refresh_marker_file "$iface")" "$(keepalive_boost_marker_file "$iface")"; do
+        if [ -f "$marker" ]; then
+          old_pid=$(cat "$marker" 2>/dev/null)
+          [ -n "$old_pid" ] && kill -TERM "$old_pid" 2>/dev/null
+        fi
+        rm -f "$marker"
       done
-    ) &
+      update_tunnel_keepalives "$iface" restore
+      watched=1
+      (
+        ip monitor route rule 2>/dev/null | while IFS= read -r event; do
+          case "$event" in
+            *default*|*"lookup wlan"*|*"lookup rmnet"*|*"lookup eth"*|*"lookup ccmni"*|*"lookup usb"*|*"lookup rndis"*)
+              schedule_network_refresh "$iface"
+              ;;
+          esac
+        done
+      ) &
+    done
+    [ "$watched" = 1 ] && watch_ready=1
+    [ "$watch_ready" = 0 ] && sleep 2
   done
-  [ "$watched" = 1 ] && wait
+  wait
   return 0
 }
 

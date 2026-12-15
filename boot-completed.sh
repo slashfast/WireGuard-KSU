@@ -156,19 +156,6 @@ boot_network_ready() {
   return 0
 }
 
-start_network_watcher() {
-  watcher_iface="$1"
-  (
-    while ! ip link show "$watcher_iface" >/dev/null 2>&1; do
-      sleep 5
-    done
-    while :; do
-      "$WGKSU" watch-network "$watcher_iface" 2>/dev/null
-      sleep 2
-    done
-  ) &
-}
-
 start_iface_when_ready() {
   conf="$1"
   iface="$2"
@@ -263,7 +250,6 @@ start_iface_when_ready() {
           "$WGKSU" reresolve-dns "$iface" 2>/dev/null
         done
       ) &
-      start_network_watcher "$iface"
     fi
   done
 )&

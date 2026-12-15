@@ -25,6 +25,7 @@ webroot/index.html
 webroot/locales/en.json
 webroot/locales/ru.json
 webroot/locales/zh-CN.json
+initrc/wireguard-ksu.rc
 translations/en/strings.sh
 translations/ru/strings.sh
 boot-completed.sh
