@@ -76,3 +76,38 @@ grep -qx "wg0" "$refresh_log" ||
   fail "route monitor event did not trigger a network refresh"
 
 echo "network route watcher triggers refresh on route events"
+
+boot_lib="$test_tmp/boot-functions.sh"
+awk '$0 == "(" { exit } { print }' "$repo_dir/boot-completed.sh" > "$boot_lib"
+watch_calls="$test_tmp/watch-calls.log"
+ip_attempts="$test_tmp/ip-attempts"
+fake_wgksu="$test_tmp/fake-wgksu"
+cat > "$fake_wgksu" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$WGKSU_CALL_LOG"
+EOF
+chmod 755 "$fake_wgksu"
+cat > "$test_tmp/boot-test.sh" <<'EOF'
+. "$1"
+sleep() { :; }
+WGKSU="$2"
+ip() {
+  [ -f "$IP_FAIL_MARKER" ] && return 1
+  [ "$1" = "link" ] && [ "$2" = "show" ] || return 1
+  count=0
+  [ -f "$IP_ATTEMPTS" ] && count=$(cat "$IP_ATTEMPTS")
+  count=$((count + 1))
+  printf '%s\n' "$count" > "$IP_ATTEMPTS"
+  [ "$count" -ge 2 ]
+}
+start_network_watcher wg0
+wait
+EOF
+IP_ATTEMPTS="$ip_attempts" WGKSU_CALL_LOG="$watch_calls"
+export IP_ATTEMPTS WGKSU_CALL_LOG
+sh "$test_tmp/boot-test.sh" "$boot_lib" "$fake_wgksu"
+grep -qx "watch-network wg0" "$watch_calls" ||
+  fail "boot watcher did not start after wg0 appeared"
+[ "$(cat "$ip_attempts")" = "2" ] ||
+  fail "boot watcher did not wait for wg0"
+echo "boot network watcher waits for tunnel interface"

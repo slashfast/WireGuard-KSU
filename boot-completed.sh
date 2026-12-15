@@ -156,6 +156,16 @@ boot_network_ready() {
   return 0
 }
 
+start_network_watcher() {
+  watcher_iface="$1"
+  (
+    while ! ip link show "$watcher_iface" >/dev/null 2>&1; do
+      sleep 5
+    done
+    "$WGKSU" watch-network "$watcher_iface" 2>/dev/null
+  ) &
+}
+
 start_iface_when_ready() {
   conf="$1"
   iface="$2"
@@ -207,6 +217,7 @@ start_iface_when_ready() {
   # No lock owner can survive a reboot. Remove locks from older versions or
   # dead owners before starting any interface workers for this boot.
   "$WGKSU" cleanup-route-locks >> "$log_file" 2>&1
+  rm -f "$wg_data"/.network-change.*
 
   # start interfaces with autostart enabled (per-interface)
   started=0
@@ -249,7 +260,7 @@ start_iface_when_ready() {
           "$WGKSU" reresolve-dns "$iface" 2>/dev/null
         done
       ) &
-      "$WGKSU" watch-network "$iface" 2>/dev/null &
+      start_network_watcher "$iface"
     fi
   done
 )&
