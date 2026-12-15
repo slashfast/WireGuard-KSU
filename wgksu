@@ -1094,7 +1094,6 @@ update_tunnel_keepalives() {
 
 network_refresh_step() {
   iface="$1"
-  repair_endpoint_routes "$iface"
   reresolve_dns "$iface"
 }
 
@@ -1132,8 +1131,13 @@ network_watch() {
     iface=$(basename "$conf" .conf)
     [ -n "$filter" ] && [ "$filter" != "$iface" ] && continue
     iface_running "$iface" || continue
+    marker=$(network_change_marker_file "$iface")
+    if [ -f "$marker" ]; then
+      old_pid=$(cat "$marker" 2>/dev/null)
+      [ -n "$old_pid" ] && kill -TERM "$old_pid" 2>/dev/null
+    fi
+    rm -f "$marker"
     update_tunnel_keepalives "$iface" restore
-    rm -f "$(network_change_marker_file "$iface")"
     watched=1
     (
       ip monitor route rule 2>/dev/null | while IFS= read -r event; do
