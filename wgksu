@@ -1055,6 +1055,50 @@ resolve_host() {
   resolve_host6 "$host"
 }
 
+network_change_marker_file() {
+  echo "$wg_data/.network-change.$1"
+}
+
+schedule_network_refresh() {
+  iface="$1"
+  marker=$(network_change_marker_file "$iface")
+  ( set -C; : > "$marker" ) 2>/dev/null || return 0
+  (
+    trap 'rm -f "$marker"' 0
+    sleep 2
+    repair_endpoint_routes "$iface"
+    reresolve_dns "$iface"
+    sleep 3
+    repair_endpoint_routes "$iface"
+    reresolve_dns "$iface"
+    sleep 5
+    repair_endpoint_routes "$iface"
+    reresolve_dns "$iface"
+  ) &
+}
+
+network_watch() {
+  filter="$1"
+  watched=0
+  for conf in "$wg_data"/*.conf; do
+    [ -f "$conf" ] || continue
+    iface=$(basename "$conf" .conf)
+    [ -n "$filter" ] && [ "$filter" != "$iface" ] && continue
+    iface_running "$iface" || continue
+    rm -f "$(network_change_marker_file "$iface")"
+    watched=1
+    (
+      ip monitor route 2>/dev/null | while IFS= read -r event; do
+        case "$event" in
+          *default*) schedule_network_refresh "$iface" ;;
+        esac
+      done
+    ) &
+  done
+  [ "$watched" = 1 ] && wait
+  return 0
+}
+
 # re-resolve domain endpoints for running interfaces, update if IP changed
 reresolve_dns() {
   filter="$1"
@@ -1192,6 +1236,9 @@ case "$1" in
     ;;
   repair-routes)
     repair_endpoint_routes "$2"
+    ;;
+  watch-network)
+    network_watch "$2"
     ;;
   cleanup-route-locks)
     cleanup_boot_endpoint_routes_locks

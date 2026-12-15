@@ -249,6 +249,7 @@ start_iface_when_ready() {
           "$WGKSU" reresolve-dns "$iface" 2>/dev/null
         done
       ) &
+      "$WGKSU" watch-network "$iface" 2>/dev/null &
     fi
   done
 )&
