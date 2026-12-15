@@ -1062,19 +1062,29 @@ network_change_marker_file() {
 schedule_network_refresh() {
   iface="$1"
   marker=$(network_change_marker_file "$iface")
-  ( set -C; : > "$marker" ) 2>/dev/null || return 0
+  if [ -e "$marker" ]; then
+    old_pid=$(cat "$marker" 2>/dev/null)
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+      return 0
+    fi
+    rm -f "$marker"
+  fi
+  : > "$marker" 2>/dev/null || return 0
   (
-    trap 'rm -f "$marker"' 0
+    repair_endpoint_routes "$iface"
+    reresolve_dns "$iface"
+    sleep 1
+    repair_endpoint_routes "$iface"
+    reresolve_dns "$iface"
     sleep 2
     repair_endpoint_routes "$iface"
     reresolve_dns "$iface"
     sleep 3
     repair_endpoint_routes "$iface"
     reresolve_dns "$iface"
-    sleep 5
-    repair_endpoint_routes "$iface"
-    reresolve_dns "$iface"
+    rm -f "$marker"
   ) &
+  printf '%s\n' "$!" > "$marker"
 }
 
 network_watch() {
@@ -1088,9 +1098,11 @@ network_watch() {
     rm -f "$(network_change_marker_file "$iface")"
     watched=1
     (
-      ip monitor route 2>/dev/null | while IFS= read -r event; do
+      ip monitor route rule 2>/dev/null | while IFS= read -r event; do
         case "$event" in
-          *default*) schedule_network_refresh "$iface" ;;
+          *default*|*"lookup wlan"*|*"lookup rmnet"*|*"lookup eth"*|*"lookup ccmni"*|*"lookup usb"*|*"lookup rndis"*)
+            schedule_network_refresh "$iface"
+            ;;
         esac
       done
     ) &
