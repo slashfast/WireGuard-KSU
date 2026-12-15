@@ -13,6 +13,7 @@ tests/test_endpoint_route_locks.sh
 tests/test_boot_start.sh
 tests/test_command_mount.sh
 tests/test_localized_description.sh
+tests/test_reresolve_dns.sh
 tests/helpers/busybox
 tests/helpers/busybox-no-flock
 tests/helpers/delayed-wgksu-holder
@@ -37,4 +38,5 @@ sh tests/test_endpoint_route_locks.sh
 sh tests/test_boot_start.sh
 sh tests/test_command_mount.sh
 sh tests/test_localized_description.sh
+sh tests/test_reresolve_dns.sh
 python3 tests/test_release_update.py

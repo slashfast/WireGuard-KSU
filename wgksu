@@ -1073,8 +1073,8 @@ reresolve_dns() {
       { gsub(/\r/, "") }
       /^\[Peer\]/       { peer=1; pk=""; ep=""; next }
       /^\[/             { if(peer && pk && ep) print pk " " ep; peer=0; next }
-      peer && /^[[:space:]]*PublicKey/  { gsub(/.*= */, ""); pk=$0 }
-      peer && /^[[:space:]]*Endpoint/  { gsub(/.*= */, ""); ep=$0 }
+      peer && /^[[:space:]]*PublicKey/  { sub(/^[^=]*=[[:space:]]*/, ""); pk=$0 }
+      peer && /^[[:space:]]*Endpoint/  { sub(/^[^=]*=[[:space:]]*/, ""); ep=$0 }
       END { if(peer && pk && ep) print pk " " ep }
     ' "$conf" | while read -r pubkey endpoint; do
       # split host:port — skip if endpoint is already a raw IP
